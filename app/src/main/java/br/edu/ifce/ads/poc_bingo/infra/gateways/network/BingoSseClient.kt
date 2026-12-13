@@ -12,34 +12,50 @@ import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.util.concurrent.TimeUnit
 
+sealed interface StreamSignal {
+    data object Open : StreamSignal
+    data class Event(val type: String?, val data: String) : StreamSignal
+    data class Failure(val message: String) : StreamSignal
+}
+
 object BingoSseClient {
 
     private val client = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
-    fun observer(url: String): Flow<String> = callbackFlow {
+    fun observer(url: String): Flow<StreamSignal> = callbackFlow {
         val request = Request.Builder()
             .url(url)
             .header("Accept", "text/event-stream")
             .build()
 
         val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                trySend(StreamSignal.Open)
+            }
+
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,
                 type: String?,
-                data: String
+                data: String,
             ) {
-                trySend(data)
+                trySend(StreamSignal.Event(type, data))
             }
 
             override fun onFailure(
                 eventSource: EventSource,
                 t: Throwable?,
-                response: Response?
+                response: Response?,
             ) {
+                val message = t?.message
+                    ?: response?.message
+                    ?: "Não foi possível acompanhar o jogo."
+                trySend(StreamSignal.Failure(message))
+                close()
             }
 
             override fun onClosed(eventSource: EventSource) {
@@ -55,5 +71,4 @@ object BingoSseClient {
             eventSource.cancel()
         }
     }.conflate()
-
 }
